@@ -101,7 +101,9 @@ export function normalizeSite(source: SiteContent) {
       .sort(
         (a, b) =>
           fieldOrder(sections(a.html)['display order']) -
-            fieldOrder(sections(b.html)['display order']) || a.id - b.id,
+            fieldOrder(sections(b.html)['display order']) ||
+          // Without an explicit order, the most recently added comes first.
+          b.id - a.id,
       );
   let roster =
     homeValue('people source', 'legacy') === 'pages' &&
@@ -253,7 +255,8 @@ export function normalizeSite(source: SiteContent) {
           }
         : person;
     });
-    roster.push(
+    // Members added in the website manager come before the original roster.
+    roster.unshift(
       ...overlays.filter(
         (p) =>
           !legacyKeys[
@@ -357,6 +360,12 @@ export function normalizeSite(source: SiteContent) {
         }
       : undefined;
   };
+  // WordPress numbers uploads and pages from one increasing sequence, so the
+  // highest number is the most recently added photograph.
+  const uploadId = (url: string) =>
+    source.media.find(
+      (m) => m.url === url || m.sizes?.large?.source_url === url,
+    )?.id ?? 0;
   const gallery = [
     ...legacyGallery.flatMap((image) => {
       const edited = galleryRecords.find((p) => {
@@ -367,15 +376,18 @@ export function normalizeSite(source: SiteContent) {
               ?.url === image.url;
       });
       const result = edited ? galleryPhoto(edited, image) : image;
-      return result ? [result] : [];
+      return result ? [{ image: result, added: uploadId(image.url) }] : [];
     }),
     ...galleryRecords
       .filter((p) => !text(sections(p.html)['legacy source'] ?? ''))
       .flatMap((p) => {
         const image = galleryPhoto(p);
-        return image ? [image] : [];
+        return image ? [{ image, added: p.id }] : [];
       }),
-  ].filter((p, i, all) => all.findIndex((other) => other.url === p.url) === i);
+  ]
+    .sort((a, b) => b.added - a.added)
+    .map((entry) => entry.image)
+    .filter((p, i, all) => all.findIndex((other) => other.url === p.url) === i);
   const researchSections = sections(research?.html ?? '');
   const researchContent = researchPresentation(research, source.media);
   const researchChildren = children(research).filter(

@@ -33,9 +33,7 @@ export async function collection<T>(
   path: string,
   request: typeof fetch = fetch,
 ): Promise<T[]> {
-  const result: T[] = [];
-  let total = 1;
-  for (let page = 1; page <= total; page++) {
+  const read = async (page: number) => {
     const options: RequestInit & { next: { revalidate: number } } = {
       next: { revalidate: 300 },
       signal: AbortSignal.timeout(15000),
@@ -49,12 +47,20 @@ export async function collection<T>(
     const body: unknown = await response.json();
     if (!Array.isArray(body))
       throw new Error(`WordPress ${path}: invalid collection`);
-    result.push(...(body as T[]));
-    total = Number(response.headers.get('x-wp-totalpages')) || 1;
-    if (!Number.isInteger(total) || total < 1 || total > 100)
-      throw new Error('Invalid WordPress pagination');
-  }
-  return result;
+    return {
+      items: body as T[],
+      total: response.headers.get('x-wp-totalpages'),
+    };
+  };
+  const first = await read(1);
+  const total = Number(first.total) || 1;
+  if (!Number.isInteger(total) || total < 1 || total > 100)
+    throw new Error('Invalid WordPress pagination');
+  // The first page reports the page count; the rest load side by side.
+  const rest = await Promise.all(
+    Array.from({ length: total - 1 }, (_, i) => read(i + 2)),
+  );
+  return [first, ...rest].flatMap((page) => page.items);
 }
 function normalize(p: WPPage): CmsPage {
   return {
@@ -76,13 +82,17 @@ export async function loadLiveContent(
   report: (message: string) => void = console.error,
 ): Promise<SiteContent> {
   try {
-    const pages = await collection<WPPage>(base, 'pages', request);
-    const additional = await Promise.allSettled([
+    // Load every collection at once; only the pages are required.
+    const pending = collection<WPPage>(base, 'pages', request);
+    pending.catch(() => undefined);
+    const auxiliary = Promise.allSettled([
       collection<WPMedia>(base, 'media', request),
       collection<WPPage>(base, 'posts', request),
       collection<Taxonomy>(base, 'categories', request),
       collection<Taxonomy>(base, 'tags', request),
     ]);
+    const pages = await pending;
+    const additional = await auxiliary;
     const values = additional.map((r, i) => {
       if (r.status === 'fulfilled') return r.value;
       report(

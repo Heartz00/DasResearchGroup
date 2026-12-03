@@ -47,7 +47,7 @@ export async function login(
       throw new Error(
         'Too many sign-in attempts. Wait 15 minutes before trying again.',
       );
-    const user = await currentUser({ username, password });
+    const user = await currentUser({ username, password }, { fresh: true });
     await createSession(username, password, user.id);
   } catch (error) {
     return { error: errorMessage(error) };

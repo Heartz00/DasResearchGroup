@@ -21,7 +21,7 @@ export default async function AdminLayout({
           <p className="eyebrow">Das Research Group / Website manager</p>
           <h1>Your lab website.</h1>
         </div>
-        <Link prefetch={false} className="text-link" href="/">
+        <Link className="text-link" href="/">
           View website <span aria-hidden="true">↗</span>
         </Link>
         {auth && (

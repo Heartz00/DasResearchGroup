@@ -226,7 +226,7 @@ export function people(
             ),
         };
       })
-      .sort((a, b) => a.order - b.order || Number(a.id) - Number(b.id));
+      .sort((a, b) => a.order - b.order || Number(b.id) - Number(a.id));
   if (!page) return [];
   const $ = load(page.html);
   let role = 'Researchers';

@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import Form from 'next/form';
 import Image from 'next/image';
 import { notFound } from 'next/navigation';
 import { requireAdmin } from '@/lib/admin/auth';
@@ -34,9 +35,19 @@ export default async function ManagePage({
   }
   const { session, user } = await requireAdmin();
   const query = await searchParams;
+  // Right after a save, read fresh content; otherwise reuse recent reads.
+  const fresh = query.saved === '1';
+  // Start loading the saved-version history while the section data loads.
+  const history =
+    query.item && /^\d+$/.test(query.item)
+      ? wp<WPRecord[]>(
+          `${model.kind}/${query.item}/revisions?context=edit&per_page=5`,
+          session,
+        ).catch(() => null)
+      : null;
   let data;
   try {
-    data = await managedData(area, session, user.capabilities);
+    data = await managedData(area, session, user.capabilities, { fresh });
   } catch (error) {
     return (
       <p role="alert" className="admin-error">
@@ -221,12 +232,15 @@ export default async function ManagePage({
   let versions: { id: number; date: string; summary: string }[] = [];
   if (editing && existing)
     try {
-      versions = (
-        await wp<WPRecord[]>(
-          `${model.kind}/${existing.id}/revisions?context=edit&per_page=5`,
-          session,
-        )
-      ).data.map((version) => ({
+      const revisions =
+        history && String(existing.id) === query.item
+          ? await history
+          : await wp<WPRecord[]>(
+              `${model.kind}/${existing.id}/revisions?context=edit&per_page=5`,
+              session,
+            );
+      if (!revisions) throw new Error('History unavailable');
+      versions = revisions.data.map((version) => ({
         id: version.id,
         date: version.modified_gmt
           ? version.modified_gmt.replace('T', ' ') + ' UTC'
@@ -454,7 +468,7 @@ export default async function ManagePage({
               Edit research overview
             </Link>
           )}
-          <form className="admin-search">
+          <Form action={base} className="admin-search">
             <label htmlFor="manage-search">
               Search {model.label.toLowerCase()}
             </label>
@@ -464,7 +478,7 @@ export default async function ManagePage({
               defaultValue={query.search || ''}
             />
             <button className="button button-dark">Search</button>
-          </form>
+          </Form>
           <div className="managed-list">
             {cards
               .filter((c) =>

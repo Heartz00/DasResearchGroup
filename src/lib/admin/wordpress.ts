@@ -1,6 +1,7 @@
 import 'server-only';
 import type { Session } from './session';
 import { allowedAdminPath } from './access';
+import { forget, memoKey, remember } from './memo';
 export type WPUser = {
   id: number;
   name: string;
@@ -59,15 +60,37 @@ export async function wp<T>(
         'Your changes could not be saved. Check the fields, try again or ask the website manager.',
     );
   }
-  return {
+  const result = {
     data: (await response.json()) as T,
     pages: Math.max(1, Number(response.headers.get('X-WP-TotalPages')) || 1),
   };
+  // Content or access changed: the next screen must read fresh data.
+  if ((init.method || 'GET').toUpperCase() !== 'GET') forget();
+  return result;
+}
+/** A GET that reuses an identical recent read by the same signed-in user. */
+export function wpCached<T>(
+  path: string,
+  session: Pick<Session, 'username' | 'password'>,
+  ttlMs = 60_000,
+) {
+  return remember(
+    `data:${memoKey(session.username, session.password, path)}`,
+    ttlMs,
+    () => wp<T>(path, session),
+  );
 }
 export async function currentUser(
   session: Pick<Session, 'username' | 'password'>,
+  { fresh = false } = {},
 ) {
-  const { data } = await wp<WPUser>('users/me?context=edit', session);
+  const { data } = fresh
+    ? await wp<WPUser>('users/me?context=edit', session)
+    : await remember(
+        `auth:${memoKey(session.username, session.password)}`,
+        120_000,
+        () => wp<WPUser>('users/me?context=edit', session),
+      );
   if (
     !Number.isSafeInteger(data.id) ||
     !data.capabilities ||

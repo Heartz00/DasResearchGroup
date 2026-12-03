@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation';
 import { cache } from 'react';
 import { lifetime, seal, sessionKey, unseal } from './session';
 import { adminSite, currentUser } from './wordpress';
+import { forget } from './memo';
 const name =
   process.env.NODE_ENV === 'production' ? '__Host-das-admin' : 'das-admin';
 export function configured() {
@@ -50,6 +51,7 @@ export async function createSession(
 }
 export async function clearSession() {
   (await cookies()).delete(name);
+  forget();
 }
 export const signedIn = cache(async () => {
   if (!configured()) return null;

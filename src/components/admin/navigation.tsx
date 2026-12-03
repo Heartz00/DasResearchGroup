@@ -95,7 +95,6 @@ export default function AdminNavigation() {
             </p>
             {group.items.map(([label, href]) => (
               <Link
-                prefetch={false}
                 key={href}
                 href={href}
                 aria-current={isCurrent(href) ? 'page' : undefined}

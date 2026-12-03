@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import Form from 'next/form';
 import { requireAdmin } from '@/lib/admin/auth';
 import { wp, adminSite, type WPUser } from '@/lib/admin/wordpress';
 import { canManageAccess, editableAccount } from '@/lib/admin/access';
@@ -28,7 +29,7 @@ export default async function AccessPage({
     }
   return (
     <>
-      <Link prefetch={false} className="text-link" href="/admin">
+      <Link className="text-link" href="/admin">
         ← Workspace
       </Link>
       <h2>Team access</h2>
@@ -51,11 +52,11 @@ export default async function AccessPage({
       )}
       {user.capabilities.list_users && (
         <>
-          <form className="admin-search">
+          <Form action="/admin/access" className="admin-search">
             <label htmlFor="team-search">Find an account</label>
             <input id="team-search" name="search" defaultValue={search} />
             <button className="button button-dark">Search</button>
-          </form>
+          </Form>
           {error && (
             <p role="alert" className="admin-error">
               {error}
@@ -95,7 +96,6 @@ export default async function AccessPage({
           <nav className="admin-pagination" aria-label="Team pagination">
             {page > 1 && (
               <Link
-                prefetch={false}
                 href={`?page=${page - 1}&search=${encodeURIComponent(search)}`}
               >
                 Previous
@@ -106,7 +106,6 @@ export default async function AccessPage({
             </span>
             {page < pages && (
               <Link
-                prefetch={false}
                 href={`?page=${page + 1}&search=${encodeURIComponent(search)}`}
               >
                 Next

@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import Form from 'next/form';
 import Image from 'next/image';
 import { safeUrl } from '@/lib/wordpress/adapters';
 import { notFound } from 'next/navigation';
@@ -42,12 +43,9 @@ export default async function CollectionPage({
     <>
       {kind !== 'media' && (
         <nav className="admin-tabs" aria-label="Workspace navigation">
-          <Link prefetch={false} href="/admin">
-            Workspace
-          </Link>
+          <Link href="/admin">Workspace</Link>
           {['pages', 'posts', 'media', 'categories', 'tags'].map((c) => (
             <Link
-              prefetch={false}
               key={c}
               aria-current={kind === c ? 'page' : undefined}
               href={`/admin/${c}`}
@@ -63,15 +61,11 @@ export default async function CollectionPage({
             ? 'Your photo library'
             : kind.charAt(0).toUpperCase() + kind.slice(1)}
         </h2>
-        <Link
-          prefetch={false}
-          className="button button-red"
-          href={`/admin/${kind}/new`}
-        >
+        <Link className="button button-red" href={`/admin/${kind}/new`}>
           {kind === 'media' ? 'Upload a photo' : 'Create draft / record'}
         </Link>
       </div>
-      <form className="admin-search">
+      <Form action={`/admin/${kind}`} className="admin-search">
         <label htmlFor="content-search">
           Search {kind === 'media' ? 'photos' : kind}
         </label>
@@ -82,7 +76,7 @@ export default async function CollectionPage({
           maxLength={200}
         />
         <button className="button button-dark">Search</button>
-      </form>
+      </Form>
       {error ? (
         <p role="alert" className="admin-error">
           {error}
@@ -142,7 +136,7 @@ export default async function CollectionPage({
       )}
       <nav className="admin-pagination" aria-label="Content pagination">
         {page > 1 && (
-          <Link prefetch={false} className="text-link" href={href(page - 1)}>
+          <Link className="text-link" href={href(page - 1)}>
             ← Previous
           </Link>
         )}
@@ -150,7 +144,7 @@ export default async function CollectionPage({
           Page {page} of {pages}
         </span>
         {page < pages && (
-          <Link prefetch={false} className="text-link" href={href(page + 1)}>
+          <Link className="text-link" href={href(page + 1)}>
             Next →
           </Link>
         )}

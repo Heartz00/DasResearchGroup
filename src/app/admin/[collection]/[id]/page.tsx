@@ -95,12 +95,8 @@ export default async function EditorPage({
   return (
     <>
       <nav className="admin-tabs" aria-label="Editor navigation">
-        <Link prefetch={false} href="/admin">
-          Workspace
-        </Link>
-        <Link prefetch={false} href={`/admin/${kind}`}>
-          Back to {kind}
-        </Link>
+        <Link href="/admin">Workspace</Link>
+        <Link href={`/admin/${kind}`}>Back to {kind}</Link>
         {!isNew && !section && (
           <a
             href={`${adminSite()}/wp-admin/${kind === 'categories' || kind === 'tags' ? `term.php?taxonomy=${kind === 'categories' ? 'category' : 'post_tag'}&tag_ID=${record.id}` : `post.php?post=${record.id}&action=edit`}`}

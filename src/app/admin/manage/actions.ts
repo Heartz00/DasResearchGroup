@@ -36,7 +36,9 @@ export async function saveContent(
       throw new Error(
         'Your account cannot edit this content. Ask the website manager for access.',
       );
-    const data = await managedData(area, session, user.capabilities);
+    const data = await managedData(area, session, user.capabilities, {
+      fresh: true,
+    });
     const item = String(form.get('item') || 'new');
     if (
       item !== 'new' &&
@@ -317,7 +319,9 @@ export async function restoreContent(
   try {
     await sameOrigin();
     const area = String(form.get('area'));
-    const data = await managedData(area, session, user.capabilities);
+    const data = await managedData(area, session, user.capabilities, {
+      fresh: true,
+    });
     const model = contentModel(area);
     const item = String(form.get('item'));
     const current =

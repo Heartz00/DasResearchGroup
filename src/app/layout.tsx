@@ -1,4 +1,6 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
+import NavigationProgress from '@/components/navigation-progress';
 import './globals.css';
 import './refinement.css';
 const origin = process.env.SITE_URL || 'http://localhost:3000';
@@ -25,6 +27,9 @@ export default function RootLayout({
   return (
     <html lang="en" data-scroll-behavior="smooth">
       <body>
+        <Suspense fallback={null}>
+          <NavigationProgress />
+        </Suspense>
         <a className="skip-link" href="#main">
           Skip to content
         </a>

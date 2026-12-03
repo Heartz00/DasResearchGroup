@@ -1,5 +1,6 @@
 import 'server-only';
-import { wp } from './wordpress';
+import { wp, wpCached } from './wordpress';
+import { memoKey, remember } from './memo';
 import type { Session } from './session';
 import { contentModel } from './content-model';
 import { type WPRecord, rawTitle } from './records';
@@ -11,60 +12,77 @@ export async function allRecords(
   kind: string,
   session: Session,
   capabilities: Record<string, boolean>,
+  { fresh = false } = {},
 ) {
-  const records: WPRecord[] = [];
-  let total = 1;
-  for (let page = 1; page <= total; page++) {
-    const context =
-      (kind === 'categories' || kind === 'tags') &&
-      !capabilities.manage_categories
-        ? 'view'
-        : 'edit';
-    const statuses = [
-      'publish',
-      'draft',
-      'pending',
-      'future',
-      ...(capabilities[
-        kind === 'pages' ? 'read_private_pages' : 'read_private_posts'
-      ]
-        ? ['private']
-        : []),
-    ];
-    const ownOnly =
-      (kind === 'posts' || kind === 'media') && !capabilities.edit_others_posts;
-    const response = await wp<WPRecord[]>(
-      `${kind}?context=${context}&per_page=100&page=${page}${kind === 'pages' || kind === 'posts' ? `&status=${statuses.join(',')}` : ''}${kind === 'media' ? '&media_type=image' : ''}${ownOnly ? `&author=${session.userId}` : ''}`,
-      session,
-    );
-    records.push(...response.data);
-    total = response.pages;
-    if (total > 100)
-      throw new Error('This collection needs a narrower search.');
-  }
-  return records;
+  const context =
+    (kind === 'categories' || kind === 'tags') &&
+    !capabilities.manage_categories
+      ? 'view'
+      : 'edit';
+  const statuses = [
+    'publish',
+    'draft',
+    'pending',
+    'future',
+    ...(capabilities[
+      kind === 'pages' ? 'read_private_pages' : 'read_private_posts'
+    ]
+      ? ['private']
+      : []),
+  ];
+  const ownOnly =
+    (kind === 'posts' || kind === 'media') && !capabilities.edit_others_posts;
+  const path = (page: number) =>
+    `${kind}?context=${context}&per_page=100&page=${page}${kind === 'pages' || kind === 'posts' ? `&status=${statuses.join(',')}` : ''}${kind === 'media' ? '&media_type=image' : ''}${ownOnly ? `&author=${session.userId}` : ''}`;
+  const read = (page: number) =>
+    fresh
+      ? wp<WPRecord[]>(path(page), session)
+      : wpCached<WPRecord[]>(path(page), session);
+  // The first page reports the page count; the rest load side by side.
+  const first = await read(1);
+  if (first.pages > 100)
+    throw new Error('This collection needs a narrower search.');
+  const rest = await Promise.all(
+    Array.from({ length: first.pages - 1 }, (_, i) => read(i + 2)),
+  );
+  return [first, ...rest].flatMap((response) => response.data);
 }
 export async function managedData(
   area: string,
   session: Session,
   capabilities: Record<string, boolean>,
+  { fresh = false }: { fresh?: boolean } = {},
+) {
+  if (fresh) return loadManagedData(area, session, capabilities, true);
+  return remember(
+    `data:${memoKey(session.username, session.password, 'managed', area, JSON.stringify(capabilities))}`,
+    60_000,
+    () => loadManagedData(area, session, capabilities, false),
+  );
+}
+async function loadManagedData(
+  area: string,
+  session: Session,
+  capabilities: Record<string, boolean>,
+  fresh: boolean,
 ) {
   const model = contentModel(area);
+  const options = { fresh };
   const [pages, posts, media, categories, tags] = await Promise.all([
     capabilities.edit_pages
-      ? allRecords('pages', session, capabilities)
+      ? allRecords('pages', session, capabilities, options)
       : Promise.resolve([]),
     model.kind === 'posts'
-      ? allRecords('posts', session, capabilities)
+      ? allRecords('posts', session, capabilities, options)
       : Promise.resolve([]),
     capabilities.upload_files
-      ? allRecords('media', session, capabilities)
+      ? allRecords('media', session, capabilities, options)
       : Promise.resolve([]),
     model.kind === 'posts'
-      ? allRecords('categories', session, capabilities)
+      ? allRecords('categories', session, capabilities, options)
       : Promise.resolve([]),
     model.kind === 'posts'
-      ? allRecords('tags', session, capabilities)
+      ? allRecords('tags', session, capabilities, options)
       : Promise.resolve([]),
   ]);
   const taxonomy = (records: WPRecord[]): Taxonomy[] =>
