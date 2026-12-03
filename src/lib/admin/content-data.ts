@@ -1,5 +1,5 @@
 import 'server-only';
-import { wp, wpCached } from './wordpress';
+import { contentFreshness, wp, wpCached } from './wordpress';
 import { memoKey, remember } from './memo';
 import type { Session } from './session';
 import { contentModel } from './content-model';
@@ -56,7 +56,7 @@ export async function managedData(
   if (fresh) return loadManagedData(area, session, capabilities, true);
   return remember(
     `data:${memoKey(session.username, session.password, 'managed', area, JSON.stringify(capabilities))}`,
-    60_000,
+    contentFreshness,
     () => loadManagedData(area, session, capabilities, false),
   );
 }
@@ -153,4 +153,24 @@ async function loadManagedData(
     category,
     records,
   };
+}
+
+/**
+ * Loads the shared content lists in the background once someone is signed
+ * in, so the first click into any section does not wait for WordPress.
+ */
+export async function warmAdminData(
+  session: Session,
+  capabilities: Record<string, boolean>,
+) {
+  const kinds = [
+    ...(capabilities.edit_pages ? ['pages'] : []),
+    ...(capabilities.upload_files ? ['media'] : []),
+    'posts',
+    'categories',
+    'tags',
+  ];
+  await Promise.allSettled(
+    kinds.map((kind) => allRecords(kind, session, capabilities)),
+  );
 }

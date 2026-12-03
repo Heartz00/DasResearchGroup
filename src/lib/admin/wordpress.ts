@@ -1,7 +1,12 @@
 import 'server-only';
 import type { Session } from './session';
 import { allowedAdminPath } from './access';
-import { forget, memoKey, remember } from './memo';
+import { forget, memoKey, remember, type Freshness } from './memo';
+/** Shown at once for 30 minutes; refreshed in the background after 1. */
+export const contentFreshness: Freshness = {
+  fresh: 60_000,
+  stale: 30 * 60_000,
+};
 export type WPUser = {
   id: number;
   name: string;
@@ -65,18 +70,18 @@ export async function wp<T>(
     pages: Math.max(1, Number(response.headers.get('X-WP-TotalPages')) || 1),
   };
   // Content or access changed: the next screen must read fresh data.
-  if ((init.method || 'GET').toUpperCase() !== 'GET') forget();
+  if ((init.method || 'GET').toUpperCase() !== 'GET') forget('data:');
   return result;
 }
 /** A GET that reuses an identical recent read by the same signed-in user. */
 export function wpCached<T>(
   path: string,
   session: Pick<Session, 'username' | 'password'>,
-  ttlMs = 60_000,
+  freshness: Freshness = contentFreshness,
 ) {
   return remember(
     `data:${memoKey(session.username, session.password, path)}`,
-    ttlMs,
+    freshness,
     () => wp<T>(path, session),
   );
 }
@@ -88,7 +93,7 @@ export async function currentUser(
     ? await wp<WPUser>('users/me?context=edit', session)
     : await remember(
         `auth:${memoKey(session.username, session.password)}`,
-        120_000,
+        { fresh: 120_000, stale: 30 * 60_000 },
         () => wp<WPUser>('users/me?context=edit', session),
       );
   if (

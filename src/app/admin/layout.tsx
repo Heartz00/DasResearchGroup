@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import './admin.css';
+import { after } from 'next/server';
 import { signedIn } from '@/lib/admin/auth';
+import { warmAdminData } from '@/lib/admin/content-data';
 import AdminNavigation from '@/components/admin/navigation';
 import { logout } from './actions';
 export const metadata: Metadata = {
@@ -14,6 +16,7 @@ export default async function AdminLayout({
   children: React.ReactNode;
 }) {
   const auth = await signedIn();
+  if (auth) after(() => warmAdminData(auth.session, auth.user.capabilities));
   return (
     <main id="main" className="admin-shell container">
       <div className="admin-heading">

@@ -2,14 +2,15 @@
 /* eslint-disable react-hooks/immutability -- Three.js objects and shared control refs are intentionally mutated in effects/frame callbacks, never during React rendering. */
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type RefObject,
 } from 'react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 export interface ClusterControls {
   x: number;
@@ -30,6 +31,8 @@ interface Props {
   onFailure: () => void;
 }
 function Geometry({
+  compiled,
+  onCompiled,
   controls,
   mobile,
   reduced,
@@ -37,14 +40,14 @@ function Geometry({
   paused,
   onReady,
   onFailure,
-}: Props) {
+}: Props & { compiled: boolean; onCompiled: () => void }) {
   const group = useRef<THREE.Group>(null);
   const atoms = useRef<THREE.InstancedMesh>(null);
   const bonds = useRef<THREE.InstancedMesh>(null);
   const tracers = useRef<THREE.Group>(null);
   const rendered = useRef(false);
   const phase = useRef(0);
-  const { gl, scene, invalidate } = useThree();
+  const { gl, scene, camera, invalidate } = useThree();
   const model = useMemo(() => {
     const core = new THREE.IcosahedronGeometry(0.98, 0);
     const shell = new THREE.IcosahedronGeometry(1.95, 1);
@@ -148,31 +151,34 @@ function Geometry({
       onFailure();
     };
     gl.domElement.addEventListener('webglcontextlost', lost);
-    let environment: THREE.WebGLRenderTarget | undefined;
-    if (!mobile) {
-      const room = new RoomEnvironment();
-      const generator = new THREE.PMREMGenerator(gl);
-      environment = generator.fromScene(room, 0.04);
-      scene.environment = environment.texture;
-      room.dispose();
-      generator.dispose();
-    }
+    // No reflection environment: preparing one froze the page for about a
+    // second on Windows graphics drivers. The lights below carry the look.
     return () => {
       gl.domElement.removeEventListener('webglcontextlost', lost);
-      scene.environment = null;
-      environment?.dispose();
       control.invalidate = undefined;
     };
-  }, [controls, gl, scene, mobile, invalidate, onFailure]);
+  }, [controls, gl, invalidate, onFailure]);
+  // Prepare every shader without blocking the page, then start drawing.
+  useEffect(() => {
+    let cancelled = false;
+    gl.compileAsync(scene, camera)
+      .catch(() => undefined)
+      .then(() => {
+        if (!cancelled) onCompiled();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [gl, scene, camera, mobile, onCompiled]);
   useEffect(() => {
     invalidate();
-    if (!active || paused) return;
+    if (!compiled || !active || paused) return;
     const timer = window.setInterval(
       invalidate,
       1000 / (reduced ? 20 : mobile ? 24 : 40),
     );
     return () => window.clearInterval(timer);
-  }, [active, paused, reduced, mobile, invalidate]);
+  }, [compiled, active, paused, reduced, mobile, invalidate]);
   useFrame((_, delta) => {
     if (!group.current) return;
     const control = controls.current;
@@ -202,8 +208,8 @@ function Geometry({
   });
   return (
     <>
-      <ambientLight intensity={mobile ? 0.8 : 0.45} />
-      <hemisphereLight args={['#f5e8ce', '#07111f', 1.1]} />
+      <ambientLight intensity={mobile ? 0.8 : 1.25} />
+      <hemisphereLight args={['#f5e8ce', '#07111f', mobile ? 1.1 : 1.6]} />
       <directionalLight position={[-3, 5, 4]} intensity={3.2} color="#fff0d0" />
       <directionalLight position={[4, 1, -3]} intensity={1.2} color="#71cbe8" />
       <directionalLight position={[2, -3, 3]} intensity={1.2} color="#e8b86c" />
@@ -225,8 +231,8 @@ function Geometry({
         >
           <cylinderGeometry args={[1, 1, 1, mobile ? 5 : 8]} />
           <meshStandardMaterial
-            color="#776445"
-            metalness={0.25}
+            color={mobile ? '#776445' : '#a08a62'}
+            metalness={mobile ? 0.25 : 0.1}
             roughness={0.7}
           />
         </instancedMesh>
@@ -236,10 +242,9 @@ function Geometry({
         >
           <sphereGeometry args={[1, mobile ? 16 : 28, mobile ? 12 : 20]} />
           <meshStandardMaterial
-            color="#d9ad53"
-            metalness={mobile ? 0.65 : 0.8}
-            roughness={mobile ? 0.46 : 0.42}
-            envMapIntensity={0.65}
+            color={mobile ? '#d9ad53' : '#e6c272'}
+            metalness={mobile ? 0.65 : 0.35}
+            roughness={mobile ? 0.46 : 0.38}
           />
         </instancedMesh>
       </group>
@@ -258,10 +263,12 @@ function Geometry({
   );
 }
 export default function ClusterScene(props: Props) {
+  const [compiled, setCompiled] = useState(false);
+  const onCompiled = useCallback(() => setCompiled(true), []);
   return (
     <div className="cluster-canvas" aria-hidden="true">
       <Canvas
-        frameloop="demand"
+        frameloop={compiled ? 'demand' : 'never'}
         dpr={props.mobile ? 1 : [1, 1.5]}
         camera={{ position: [0, 0, 8.3], fov: 38 }}
         gl={{
@@ -270,11 +277,14 @@ export default function ClusterScene(props: Props) {
           powerPreference: 'low-power',
         }}
         onCreated={({ gl, scene }) => {
+          // Asking the driver for shader errors makes the page wait for every
+          // shader to compile; skip it outside development.
+          gl.debug.checkShaderErrors = process.env.NODE_ENV !== 'production';
           scene.background = null;
           gl.setClearColor(0x000000, 0);
         }}
       >
-        <Geometry {...props} />
+        <Geometry {...props} compiled={compiled} onCompiled={onCompiled} />
       </Canvas>
     </div>
   );

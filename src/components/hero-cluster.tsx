@@ -46,6 +46,19 @@ export default function HeroCluster({ photo }: { photo?: Photo }) {
     active: boolean;
   } | null>(null);
   const [ready, setReady] = useState(false);
+  // Wait until the browser is idle so the 3D scene never delays first clicks.
+  const [idle, setIdle] = useState(false);
+  useEffect(() => {
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(() => setIdle(true), {
+        timeout: 2500,
+      });
+      return () => window.cancelIdleCallback(id);
+    }
+    // Safari has no idle callback; a short delay serves the same purpose.
+    const id = setTimeout(() => setIdle(true), 1200);
+    return () => clearTimeout(id);
+  }, []);
   const [failed, setFailed] = useState(false);
   const [paused, setPaused] = useState(false);
   const onReady = useCallback(() => setReady(true), []);
@@ -214,7 +227,7 @@ export default function HeroCluster({ photo }: { photo?: Photo }) {
             </div>
           )}
         </div>
-        {options && !failed && (
+        {options && idle && !failed && (
           <SceneBoundary onFailure={onFailure}>
             <Scene
               controls={controls}

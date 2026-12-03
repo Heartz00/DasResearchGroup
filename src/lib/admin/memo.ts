@@ -1,42 +1,92 @@
 import 'server-only';
 import { createHash } from 'node:crypto';
+import { after } from 'next/server';
 
 /*
- * Short-lived, per-server-instance memory for content-service reads, so that
- * moving between admin screens does not repeat the same slow round trips.
- * WordPress still checks credentials and permissions on every write, and any
- * write made through this server clears the memory immediately.
+ * Per-server-instance memory for content-service reads. WordPress answers
+ * each request in roughly 0.5–1.2 s, so admin screens show what was read
+ * recently and refresh it in the background ("stale while revalidate").
+ * WordPress still checks credentials and permissions on every request it
+ * receives, saves always read fresh data, and any write clears the memory.
  */
-type Entry = { expires: number; value: Promise<unknown> };
+type Entry = {
+  fetched: number;
+  value: Promise<unknown>;
+  ok: boolean;
+  refreshing?: boolean;
+};
+export type Freshness = { fresh: number; stale: number };
 const store = new Map<string, Entry>();
-const limit = 200;
+const limit = 300;
+let generation = 0;
 
 export function memoKey(...parts: (string | number)[]) {
   return createHash('sha256').update(parts.join('\u0000')).digest('base64url');
 }
 
-export function remember<T>(
-  key: string,
-  ttlMs: number,
-  load: () => Promise<T>,
-): Promise<T> {
-  const now = Date.now();
-  const hit = store.get(key);
-  if (hit && hit.expires > now) return hit.value as Promise<T>;
-  const value = load();
-  store.set(key, { expires: now + ttlMs, value });
-  // Never keep a failed request; the next screen should try again.
-  value.catch(() => {
-    if (store.get(key)?.value === value) store.delete(key);
-  });
+function keepAlive(work: Promise<unknown>) {
+  try {
+    // On the host, keep the function running until the refresh completes.
+    after(() => work.catch(() => undefined));
+  } catch {
+    /* Outside a request (tests, scripts) the refresh simply runs. */
+  }
+}
+
+function load<T>(key: string, read: () => Promise<T>) {
+  const value = read();
+  const entry: Entry = { fetched: Date.now(), value, ok: false };
+  store.set(key, entry);
+  value.then(
+    () => {
+      entry.ok = true;
+    },
+    () => {
+      // Never keep a failed request; the next screen should try again.
+      if (store.get(key) === entry) store.delete(key);
+    },
+  );
   if (store.size > limit) {
-    for (const [k, entry] of store)
-      if (entry.expires <= now || store.size > limit) store.delete(k);
+    const oldest = [...store.entries()].sort(
+      (a, b) => a[1].fetched - b[1].fetched,
+    );
+    for (const [k] of oldest.slice(0, store.size - limit)) store.delete(k);
   }
   return value;
 }
 
-export function forget(prefix?: string) {
-  if (!prefix) return store.clear();
+export function remember<T>(
+  key: string,
+  { fresh, stale }: Freshness,
+  read: () => Promise<T>,
+): Promise<T> {
+  const hit = store.get(key);
+  const age = hit ? Date.now() - hit.fetched : Infinity;
+  if (hit && age < fresh) return hit.value as Promise<T>;
+  if (hit?.ok && age < stale) {
+    if (!hit.refreshing) {
+      hit.refreshing = true;
+      const started = generation;
+      const next = read();
+      next.then(
+        () => {
+          // Ignore a refresh that began before content was changed here.
+          if (started === generation && store.get(key) === hit)
+            store.set(key, { fetched: Date.now(), value: next, ok: true });
+        },
+        () => {
+          if (store.get(key) === hit) store.delete(key);
+        },
+      );
+      keepAlive(next);
+    }
+    return hit.value as Promise<T>;
+  }
+  return load(key, read);
+}
+
+/** Clears remembered reads whose key starts with prefix (all when omitted). */
+export function forget(prefix = '') {
+  generation++;
   for (const key of store.keys()) if (key.startsWith(prefix)) store.delete(key);
 }
