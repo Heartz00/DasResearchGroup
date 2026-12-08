@@ -386,3 +386,182 @@ export async function restoreContent(
   }
   redirect(destination);
 }
+
+/** Sections whose items can be removed from the website here. */
+const removable = new Set(['publications']);
+const removedMarker = 'Removed From Website';
+
+/**
+ * Removes a publication from the website. An entry added in the website
+ * manager goes to the WordPress trash. An original bibliography entry (or an
+ * edit of one) is kept as a hidden record instead, because deleting it would
+ * make the original citation reappear. Both can be restored from the list.
+ */
+export async function removeContent(
+  _: { error?: string },
+  form: FormData,
+): Promise<{ error?: string }> {
+  const { session, user } = await requireAdmin();
+  let destination = '/admin';
+  try {
+    await sameOrigin();
+    const area = String(form.get('area') || '');
+    if (!removable.has(area))
+      throw new Error('Items in this section cannot be removed here.');
+    const model = contentModel(area);
+    if (!user.capabilities.edit_posts)
+      throw new Error('Your account cannot change publications.');
+    const data = await managedData(area, session, user.capabilities, {
+      fresh: true,
+    });
+    const item = String(form.get('item') || '');
+    if (/^\d+$/.test(item)) {
+      const existing = data.records.find((r) => r.id === recordId(item));
+      if (!existing)
+        throw new Error('This item does not belong to this section.');
+      if (existing.modified_gmt !== String(form.get('modified') || ''))
+        throw new Error(
+          'Someone updated this item while you were viewing it. Reload and try again.',
+        );
+      const stored = sections(existing.content?.raw || '');
+      if (text(stored['legacy source'] || '')) {
+        if (existing.status !== 'publish')
+          throw new Error(
+            'Publish this entry first, or ask an editor who can publish, so the original citation stays hidden.',
+          );
+        await wp(`${model.kind}/${existing.id}`, session, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            content: updateContentFields(
+              area,
+              existing.content?.raw || '',
+              {},
+              { [removedMarker]: 'Yes' },
+            ),
+          }),
+        });
+      } else {
+        // Without force, WordPress moves the post to its trash.
+        await wp(`${model.kind}/${existing.id}`, session, {
+          method: 'DELETE',
+        });
+      }
+    } else if (/^legacy-\d+$/.test(item)) {
+      const paper = data.site.publications.find((p) => p.id === item);
+      if (!paper)
+        throw new Error('This publication has changed. Reload the list.');
+      if (publicationKey(paper) !== String(form.get('sourceKey') || ''))
+        throw new Error(
+          'This publication changed since you opened it. Reload the list.',
+        );
+      if (!user.capabilities.publish_posts)
+        throw new Error(
+          'Removing an original entry needs an account that can publish. Ask the website manager.',
+        );
+      const category = data.categories.find((c) => c.slug === model.category);
+      if (!category)
+        throw new Error(
+          'Ask the website manager to finish the one-time publishing setup.',
+        );
+      await wp(model.kind, session, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: paper.title,
+          status: 'publish',
+          categories: [category.id],
+          content: updateContentFields(
+            area,
+            `<h2>Original Citation</h2>${paper.html}`,
+            {},
+            {
+              'Managed Publication': 'Yes',
+              'Legacy Source': publicationKey(paper),
+              [removedMarker]: 'Yes',
+            },
+          ),
+        }),
+      });
+    } else throw new Error('Choose an existing publication.');
+    revalidatePath('/', 'layout');
+    destination = `/admin/manage/${area}?removed=1`;
+  } catch (error) {
+    return {
+      error:
+        error instanceof Error
+          ? error.message
+          : 'Could not remove this item. Try again.',
+    };
+  }
+  redirect(destination);
+}
+
+/** Puts a removed publication back: trashed entries return as drafts. */
+export async function restoreRemovedContent(
+  _: { error?: string },
+  form: FormData,
+): Promise<{ error?: string }> {
+  const { session, user } = await requireAdmin();
+  let destination = '/admin';
+  try {
+    await sameOrigin();
+    const area = String(form.get('area') || '');
+    if (!removable.has(area))
+      throw new Error('Items in this section cannot be restored here.');
+    const model = contentModel(area);
+    const id = recordId(String(form.get('item') || ''));
+    const data = await managedData(area, session, user.capabilities, {
+      fresh: true,
+    });
+    const hidden = data.records.find(
+      (r) =>
+        r.id === id &&
+        /^(yes|true|1)$/i.test(
+          text(sections(r.content?.raw || '')['removed from website'] || ''),
+        ),
+    );
+    if (hidden) {
+      await wp(`${model.kind}/${id}`, session, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          content: updateContentFields(
+            area,
+            hidden.content?.raw || '',
+            {},
+            { [removedMarker]: 'No' },
+          ),
+        }),
+      });
+      destination = `/admin/manage/${area}?restored=1`;
+    } else {
+      const { data: trashed } = await wp<WPRecord>(
+        `${model.kind}/${id}?context=edit`,
+        session,
+      );
+      const category = data.categories.find((c) => c.slug === model.category);
+      if (
+        trashed.status !== 'trash' ||
+        !category ||
+        !trashed.categories?.includes(category.id)
+      )
+        throw new Error('This item is not a removed publication.');
+      await wp(`${model.kind}/${id}`, session, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'draft' }),
+      });
+      destination = `/admin/manage/${area}?item=${id}&restored=1`;
+    }
+    revalidatePath('/', 'layout');
+  } catch (error) {
+    return {
+      error:
+        error instanceof Error
+          ? error.message
+          : 'Could not restore this item. Try again.',
+    };
+  }
+  redirect(destination);
+}

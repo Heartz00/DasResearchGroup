@@ -60,6 +60,12 @@ export function remember<T>(
   { fresh, stale }: Freshness,
   read: () => Promise<T>,
 ): Promise<T> {
+  // The local test backend is reset between tests; always read it directly.
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    process.env.ADMIN_ALLOW_LOCAL_TEST_SERVER === 'true'
+  )
+    return read();
   const hit = store.get(key);
   const age = hit ? Date.now() - hit.fetched : Infinity;
   if (hit && age < fresh) return hit.value as Promise<T>;

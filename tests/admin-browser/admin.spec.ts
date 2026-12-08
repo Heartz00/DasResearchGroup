@@ -707,3 +707,130 @@ test('funding support prepopulates original funders and publishes a logo without
     'National Science Foundation',
   );
 });
+
+test('an original publication can be removed after confirmation and restored', async ({
+  page,
+  request,
+}) => {
+  await request.get('http://127.0.0.1:3019/__test/native');
+  await signIn(page);
+  await page.goto('/admin/manage/publications');
+  await page.locator('.managed-item', { hasText: 'Existing science' }).click();
+  await page.getByRole('button', { name: 'Remove from website…' }).click();
+  await page.getByRole('button', { name: 'Yes, remove it' }).click();
+  await expect(page.locator('main').getByRole('status')).toContainText(
+    'Publication removed from the website',
+  );
+  let state = await (
+    await request.get('http://127.0.0.1:3019/__test/state')
+  ).json();
+  const hidden = state.writes.find(
+    (w: { path: string; data?: { content?: string } }) =>
+      w.path === 'posts' && w.data?.content?.includes('Removed From Website'),
+  );
+  expect(hidden.data.status).toBe('publish');
+  expect(hidden.data.categories).toContain(2);
+  expect(hidden.data.content).toContain('Legacy Source');
+  await expect(
+    page.locator('.managed-item', { hasText: 'Existing science' }),
+  ).toHaveCount(0);
+  await page.getByRole('link', { name: /^Removed \(1\)$/ }).click();
+  await page
+    .locator('.managed-item', { hasText: 'Existing science' })
+    .getByRole('button', { name: 'Restore' })
+    .click();
+  await expect(page.locator('main').getByRole('status')).toContainText(
+    'Publication restored to the website',
+  );
+  state = await (
+    await request.get('http://127.0.0.1:3019/__test/state')
+  ).json();
+  const restored = state.writes.at(-1);
+  expect(restored.path).toMatch(/^posts\/\d+$/);
+  expect(restored.data.content).toMatch(/Removed From Website<\/h2>\s*<p>No/);
+  await expect(
+    page.locator('.managed-item', { hasText: 'Existing science' }),
+  ).toHaveCount(1);
+});
+
+test('a paper under review is marked as published, then deleted and restored as a draft', async ({
+  page,
+  request,
+}) => {
+  await request.get('http://127.0.0.1:3019/__test/native');
+  await signIn(page);
+  await page.goto('/admin/manage/publications?item=new');
+  await page
+    .getByLabel('Publication title', { exact: true })
+    .fill('A paper in review');
+  await page
+    .getByLabel('Publication status', { exact: true })
+    .selectOption('Under review');
+  await page
+    .getByLabel('Publication Type', { exact: true })
+    .selectOption('Preprint');
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(page.locator('main').getByRole('status').first()).toContainText(
+    'Changes saved',
+  );
+  await expect(
+    page.getByText('This paper is listed as “Under review”.'),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Mark as published' }).click();
+  await expect(
+    page.getByLabel('Publication status', { exact: true }),
+  ).toHaveValue('Published');
+  await expect(
+    page.getByLabel('Publication Type', { exact: true }),
+  ).toHaveValue('Research Article');
+  await expect(page.getByLabel('Year', { exact: true })).toHaveValue(
+    String(new Date().getFullYear()),
+  );
+  await expect(page.getByText('Add the journal.')).toBeVisible();
+  await expect(page.getByText('Add the DOI.')).toBeVisible();
+  await page.getByLabel('Journal', { exact: true }).fill('J. Am. Chem. Soc.');
+  await expect(page.getByText('Add the journal.')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  const latest = async () =>
+    (
+      await (await request.get('http://127.0.0.1:3019/__test/state')).json()
+    ).writes.at(-1);
+  await expect
+    .poll(async () => (await latest()).data?.content || '')
+    .toContain('J. Am. Chem. Soc.');
+  expect((await latest()).data.content).toContain('<p>Published</p>');
+  expect((await latest()).data.content).toContain('Research Article');
+  await expect(page.getByText('Add the journal.')).toHaveCount(0);
+  let state;
+
+  await page.getByRole('button', { name: 'Remove from website…' }).click();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Yes, remove it' }),
+  ).toHaveCount(0);
+  await page.getByRole('button', { name: 'Remove from website…' }).click();
+  await page.getByRole('button', { name: 'Yes, remove it' }).click();
+  await expect(
+    page.getByText('Publication removed from the website'),
+  ).toBeVisible();
+  state = await (
+    await request.get('http://127.0.0.1:3019/__test/state')
+  ).json();
+  expect(state.writes.at(-1)).toEqual({ path: 'posts/700', method: 'DELETE' });
+  await expect(
+    page.locator('.managed-item', { hasText: 'A paper in review' }),
+  ).toHaveCount(0);
+  await page.getByRole('link', { name: /^Removed \(1\)$/ }).click();
+  await page
+    .locator('.managed-item', { hasText: 'A paper in review' })
+    .getByRole('button', { name: 'Restore' })
+    .click();
+  await expect(page.getByText('Publication restored as a draft')).toBeVisible();
+  state = await (
+    await request.get('http://127.0.0.1:3019/__test/state')
+  ).json();
+  expect(state.writes.at(-1)).toEqual({
+    path: 'posts/700',
+    data: { status: 'draft' },
+  });
+});

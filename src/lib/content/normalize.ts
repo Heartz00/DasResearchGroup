@@ -300,6 +300,20 @@ export function normalizeSite(source: SiteContent) {
     );
     pubs.sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
   }
+  // Publications removed in the website manager stay as hidden records so an
+  // original bibliography entry cannot reappear; leave them off the site.
+  const removedPublications = source.posts.filter((p) =>
+    fieldBoolean(sections(p.html)['removed from website']),
+  );
+  const removedIds = new Set(removedPublications.map((p) => String(p.id)));
+  const removedKeys = new Set(
+    removedPublications
+      .map((p) => contentKey(sections(p.html)['legacy source'] ?? ''))
+      .filter(Boolean),
+  );
+  pubs = pubs.filter(
+    (p) => !removedIds.has(p.id) && !removedKeys.has(publicationKey(p)),
+  );
   const legacyUpdates = legacyNews(page('group-news'));
   const mergedUpdates = legacyUpdates.map(
     (update) =>

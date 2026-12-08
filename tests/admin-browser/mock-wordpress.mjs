@@ -160,6 +160,15 @@ createServer(async (req, res) => {
           : {}),
       },
     });
+  if (req.method === 'DELETE') {
+    if (denied) return send({ code: 'rest_cannot_delete' }, 403);
+    const id = Number(path.split('/')[1]);
+    const current = managed.find((r) => r.id === id);
+    if (!native || !current) return send({ code: 'rest_post_invalid_id' }, 404);
+    current.status = 'trash';
+    writes.push({ path, method: 'DELETE' });
+    return send(current);
+  }
   if (req.method === 'POST') {
     if (denied) return send({ code: 'rest_cannot_edit' }, 403);
     let body = '';
@@ -215,8 +224,18 @@ createServer(async (req, res) => {
         ...nativePages().filter((p) => !managed.some((r) => r.id === p.id)),
         ...managed.filter((r) => r.kind === 'pages'),
       ]);
-    if (path === 'posts')
-      return send(managed.filter((r) => r.kind === 'posts'));
+    if (path === 'posts') {
+      const trash = url.searchParams.get('status') === 'trash';
+      return send(
+        managed.filter(
+          (r) => r.kind === 'posts' && (r.status === 'trash') === trash,
+        ),
+      );
+    }
+    if (/^posts\/\d+$/.test(path)) {
+      const current = managed.find((r) => r.id === Number(path.split('/')[1]));
+      return current ? send(current) : send({ code: 'rest_not_found' }, 404);
+    }
     if (path === 'categories')
       return send([
         { id: 2, name: 'Publications', slug: 'publications' },

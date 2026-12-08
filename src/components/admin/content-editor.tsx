@@ -1,7 +1,12 @@
 'use client';
 import { useActionState, useState } from 'react';
 import Image from 'next/image';
-import { saveContent, restoreContent } from '@/app/admin/manage/actions';
+import {
+  saveContent,
+  restoreContent,
+  removeContent,
+  restoreRemovedContent,
+} from '@/app/admin/manage/actions';
 import { hasPhoto, type ContentField } from '@/lib/admin/content-model';
 export default function ContentEditor({
   area,
@@ -41,6 +46,29 @@ export default function ContentEditor({
   const [preview, setPreview] = useState(false);
   const set = (label: string, value: string) =>
     setValues({ ...values, [label]: value });
+  const [justPublished, setJustPublished] = useState(false);
+  const paperStatus = area === 'publications' ? values.Status || '' : '';
+  const inProgress = ['Submitted', 'Under review', 'Accepted'].includes(
+    paperStatus,
+  );
+  const missingCitation =
+    paperStatus === 'Published'
+      ? ['Journal', 'Year', 'Volume', 'Pages', 'DOI'].filter(
+          (label) => !values[label]?.trim(),
+        )
+      : [];
+  const markPublished = () => {
+    setValues({
+      ...values,
+      Status: 'Published',
+      Year: values.Year || String(new Date().getFullYear()),
+      'Publication Type':
+        values['Publication Type'] === 'Preprint'
+          ? 'Research Article'
+          : values['Publication Type'] || '',
+    });
+    setJustPublished(true);
+  };
   return (
     <form action={action} className="content-editor">
       <input type="hidden" name="area" value={area} />
@@ -52,6 +80,47 @@ export default function ContentEditor({
           <p className="collection-note">
             Review this content before publishing its first saved version.
           </p>
+        )}
+        {inProgress && (
+          <section className="editor-card status-callout" role="note">
+            <h3>This paper is listed as “{paperStatus}”.</h3>
+            <p>
+              Has it been published? Update this entry instead of adding a new
+              one, so the citation is not listed twice.
+            </p>
+            <button
+              type="button"
+              className="button button-red"
+              onClick={markPublished}
+            >
+              Mark as published
+            </button>
+          </section>
+        )}
+        {(justPublished || missingCitation.length > 0) && (
+          <section className="editor-card status-callout" role="status">
+            <h3>
+              {justPublished
+                ? 'Marked as published. Finish the citation, then save.'
+                : 'Finish the citation for this published paper.'}
+            </h3>
+            <ul>
+              {missingCitation.map((label) => (
+                <li key={label}>
+                  Add the {label === 'DOI' ? 'DOI' : label.toLowerCase()}.
+                </li>
+              ))}
+              {justPublished && (
+                <li>
+                  Change the publication URL from the preprint to the journal
+                  article page.
+                </li>
+              )}
+              {justPublished && (
+                <li>Choose “Save changes” to update the website.</li>
+              )}
+            </ul>
+          </section>
         )}
         <section className="editor-card">
           <h3>
@@ -358,5 +427,100 @@ export function VersionHistory({
         </p>
       )}
     </section>
+  );
+}
+
+/** Two-step removal, so a publication is never removed by a single click. */
+export function RemovePublication({
+  item,
+  modified,
+  sourceKey,
+  removed,
+}: {
+  item: string;
+  modified: string;
+  sourceKey: string;
+  removed: boolean;
+}) {
+  const [state, action, pending] = useActionState(removeContent, {});
+  const [confirming, setConfirming] = useState(false);
+  if (removed)
+    return (
+      <section className="editor-card remove-card">
+        <h3>Removed from the website</h3>
+        <p>
+          This publication is hidden from the website. Restore it to show it
+          again.
+        </p>
+        <RestoreRemoved area="publications" item={item} />
+      </section>
+    );
+  return (
+    <section className="editor-card remove-card">
+      <h3>Remove this publication</h3>
+      <p>
+        Use this for an entry added by mistake or a duplicate. It disappears
+        from the website and can be restored later from <strong>Removed</strong>{' '}
+        in the publications list.
+      </p>
+      <p className="admin-field-help">
+        Was this paper under review and is now published? Don&apos;t remove it —
+        use <strong>Mark as published</strong> at the top of this page and save,
+        so its citation stays in one place.
+      </p>
+      {!confirming ? (
+        <button
+          type="button"
+          className="button button-outline-danger"
+          onClick={() => setConfirming(true)}
+        >
+          Remove from website…
+        </button>
+      ) : (
+        <form action={action} className="remove-confirm">
+          <input type="hidden" name="area" value="publications" />
+          <input type="hidden" name="item" value={item} />
+          <input type="hidden" name="modified" value={modified} />
+          <input type="hidden" name="sourceKey" value={sourceKey} />
+          <p role="alert">
+            Remove this publication from the website? You can restore it later.
+          </p>
+          <button className="button button-danger" disabled={pending}>
+            {pending ? 'Removing…' : 'Yes, remove it'}
+          </button>
+          <button
+            type="button"
+            className="button button-dark"
+            disabled={pending}
+            onClick={() => setConfirming(false)}
+          >
+            Cancel
+          </button>
+        </form>
+      )}
+      {state.error && (
+        <p role="alert" className="admin-error">
+          {state.error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+export function RestoreRemoved({ area, item }: { area: string; item: string }) {
+  const [state, action, pending] = useActionState(restoreRemovedContent, {});
+  return (
+    <form action={action} className="restore-form">
+      <input type="hidden" name="area" value={area} />
+      <input type="hidden" name="item" value={item} />
+      <button className="button button-dark" disabled={pending}>
+        {pending ? 'Restoring…' : 'Restore'}
+      </button>
+      {state.error && (
+        <p role="alert" className="admin-error">
+          {state.error}
+        </p>
+      )}
+    </form>
   );
 }

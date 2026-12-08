@@ -604,3 +604,56 @@ body:has(.admin-shell) {
     display: none;
   }
 }
+
+/* Publication status helpers and removal (content-editor.tsx). */
+.status-tabs a {
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  text-decoration: none;
+  text-transform: none;
+}
+.status-tabs a[aria-current] {
+  border-color: var(--red);
+}
+.status-callout {
+  border-left: 3px solid #b7791f;
+  background: #fff8ec;
+}
+.status-callout ul {
+  margin: 0;
+  padding-left: 1.2em;
+}
+.remove-card {
+  border-left: 3px solid var(--line-strong);
+}
+.remove-confirm,
+.restore-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+.remove-confirm p {
+  flex-basis: 100%;
+  margin: 0;
+  font-weight: 600;
+}
+.restore-form {
+  margin-left: auto;
+}
+.button-danger {
+  background: #a50d26;
+  color: white;
+}
+.button-danger:hover {
+  background: #7d0a1d;
+}
+.button-outline-danger {
+  background: transparent;
+  border-color: #a50d26;
+  color: #a50d26;
+}
+.button-outline-danger:hover {
+  background: #fff0f2;
+}

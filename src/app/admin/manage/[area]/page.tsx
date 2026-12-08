@@ -16,15 +16,25 @@ import {
 import { rawTitle, type WPRecord } from '@/lib/admin/records';
 import { sections, text, safeUrl } from '@/lib/wordpress/adapters';
 import ContentEditor, {
+  RemovePublication,
+  RestoreRemoved,
   VersionHistory,
 } from '@/components/admin/content-editor';
-import { wp } from '@/lib/admin/wordpress';
+import { wp, wpCached } from '@/lib/admin/wordpress';
+import { fieldBoolean } from '@/lib/wordpress/fields';
 export default async function ManagePage({
   params,
   searchParams,
 }: {
   params: Promise<{ area: string }>;
-  searchParams: Promise<{ item?: string; saved?: string; search?: string }>;
+  searchParams: Promise<{
+    item?: string;
+    saved?: string;
+    search?: string;
+    show?: string;
+    removed?: string;
+    restored?: string;
+  }>;
 }) {
   const { area } = await params;
   let model;
@@ -36,7 +46,7 @@ export default async function ManagePage({
   const { session, user } = await requireAdmin();
   const query = await searchParams;
   // Right after a save, read fresh content; otherwise reuse recent reads.
-  const fresh = query.saved === '1';
+  const fresh = !!(query.saved || query.removed || query.restored);
   // Start loading the saved-version history while the section data loads.
   const history =
     query.item && /^\d+$/.test(query.item)
@@ -254,14 +264,33 @@ export default async function ManagePage({
     } catch {
       /* History may be restricted by the content provider. */
     }
-  const cards: { id: string; name: string; detail: string; image?: string }[] =
-    data.records.map((record) => ({
+  const visibility = (status?: string) =>
+    status === 'publish'
+      ? 'Published'
+      : status === 'pending'
+        ? 'In review'
+        : 'Draft';
+  const cards: {
+    id: string;
+    name: string;
+    detail: string;
+    image?: string;
+    status?: string;
+    removed?: boolean;
+  }[] = data.records.map((record) => {
+    const s = sections(record.content?.raw || '');
+    return {
       id: String(record.id),
       name: rawTitle(record),
       detail:
-        `${text(sections(record.content?.raw || '').role ?? '')} ${record.status === 'publish' ? 'Published' : record.status === 'pending' ? 'In review' : 'Draft'}`.trim(),
+        area === 'publications'
+          ? `${text(s.year ?? '') || 'Year not entered'} · ${text(s.status ?? '') || 'Status not set'} · ${visibility(record.status) === 'Published' ? 'On website' : visibility(record.status)}`
+          : `${text(s.role ?? '')} ${visibility(record.status)}`.trim(),
       image: data.media.find((m) => m.id === record.featured_media)?.source_url,
-    }));
+      status: text(s.status ?? ''),
+      removed: fieldBoolean(s['removed from website']),
+    };
+  });
   if (area === 'people')
     cards.push(
       ...data.site.roster
@@ -318,6 +347,7 @@ export default async function ManagePage({
           id: p.id,
           name: p.title,
           detail: `${p.year || 'Year not entered'} · ${p.status}`,
+          status: p.status,
         })),
     );
   if (area === 'updates')
@@ -368,6 +398,52 @@ export default async function ManagePage({
             ],
       ),
     );
+  // Publications: status views and the removed list (hidden or in the trash).
+  const inProgress = ['Submitted', 'Under review', 'Accepted'];
+  const show = area === 'publications' ? query.show || 'all' : 'all';
+  let trashed: typeof cards = [];
+  if (area === 'publications' && !editing && data.category)
+    try {
+      trashed = (
+        await wpCached<WPRecord[]>(
+          `posts?status=trash&context=edit&per_page=100&categories=${data.category.id}`,
+          session,
+        )
+      ).data.map((record) => ({
+        id: String(record.id),
+        name: rawTitle(record),
+        detail: 'Deleted entry · restores as a draft',
+      }));
+    } catch {
+      /* The trash may not be readable with this account. */
+    }
+  const removedCards = [
+    ...cards
+      .filter((c) => c.removed)
+      .map((c) => ({ ...c, detail: 'Hidden from the website' })),
+    ...trashed,
+  ];
+  const activeCards = cards.filter((c) => !c.removed);
+  const views = [
+    { key: 'all', label: 'All', items: activeCards },
+    {
+      key: 'published',
+      label: 'Published',
+      items: activeCards.filter((c) => c.status === 'Published'),
+    },
+    {
+      key: 'progress',
+      label: 'In progress',
+      items: activeCards.filter((c) => inProgress.includes(c.status || '')),
+    },
+    { key: 'removed', label: 'Removed', items: removedCards },
+  ];
+  const listed = (views.find((v) => v.key === show) ?? views[0]).items.filter(
+    (c) => c.name.toLowerCase().includes((query.search || '').toLowerCase()),
+  );
+  const removedItem =
+    !!existing &&
+    fieldBoolean(sections(existing.content?.raw || '')['removed from website']);
   return (
     <>
       <nav className="admin-tabs" aria-label="Content navigation">
@@ -395,6 +471,19 @@ export default async function ManagePage({
           </Link>
         )}
       </div>
+      {query.removed === '1' && (
+        <p role="status" className="admin-success">
+          Publication removed from the website. To bring it back, open{' '}
+          <Link href={`${base}?show=removed`}>Removed</Link> and choose Restore.
+        </p>
+      )}
+      {query.restored === '1' && (
+        <p role="status" className="admin-success">
+          {editing
+            ? 'Publication restored as a draft. Review it, set Visibility to Published and save to show it on the website.'
+            : 'Publication restored to the website.'}
+        </p>
+      )}
       {query.saved === '1' && (
         <p role="status" className="admin-success">
           Changes saved. Drafts stay private; published content will refresh on
@@ -479,37 +568,73 @@ export default async function ManagePage({
             />
             <button className="button button-dark">Search</button>
           </Form>
-          <div className="managed-list">
-            {cards
-              .filter((c) =>
-                c.name
-                  .toLowerCase()
-                  .includes((query.search || '').toLowerCase()),
-              )
-              .map((card) => (
+          {area === 'publications' && (
+            <nav className="admin-tabs status-tabs" aria-label="Show">
+              {views.map((view) => (
                 <Link
-                  key={card.id}
-                  className="managed-item"
-                  href={`${base}?item=${card.id}`}
+                  key={view.key}
+                  href={view.key === 'all' ? base : `${base}?show=${view.key}`}
+                  aria-current={show === view.key ? 'page' : undefined}
                 >
-                  {card.image && safeUrl(card.image) && (
-                    <Image
-                      unoptimized
-                      width={72}
-                      height={72}
-                      src={safeUrl(card.image)!}
-                      alt=""
-                    />
-                  )}
-                  <div>
-                    <h3>{card.name}</h3>
-                    <p>{card.detail}</p>
-                  </div>
-                  <span className="text-link">Edit →</span>
+                  {view.label} ({view.items.length})
                 </Link>
               ))}
+            </nav>
+          )}
+          {show === 'progress' && (
+            <p className="admin-help">
+              Papers that are submitted, under review or accepted. When one is
+              published, open it and choose Mark as published.
+            </p>
+          )}
+          {show === 'removed' && (
+            <p className="admin-help">
+              Removed publications are not shown on the website. Restore one to
+              bring it back.
+            </p>
+          )}
+          <div className="managed-list">
+            {show === 'removed'
+              ? listed.map((card) => (
+                  <div key={card.id} className="managed-item">
+                    <div>
+                      <h3>{card.name}</h3>
+                      <p>{card.detail}</p>
+                    </div>
+                    <RestoreRemoved area={area} item={card.id} />
+                  </div>
+                ))
+              : null}
+            {(show === 'removed' ? [] : listed).map((card) => (
+              <Link
+                key={card.id}
+                className="managed-item"
+                href={`${base}?item=${card.id}`}
+              >
+                {card.image && safeUrl(card.image) && (
+                  <Image
+                    unoptimized
+                    width={72}
+                    height={72}
+                    src={safeUrl(card.image)!}
+                    alt=""
+                  />
+                )}
+                <div>
+                  <h3>{card.name}</h3>
+                  <p>{card.detail}</p>
+                </div>
+                <span className="text-link">Edit →</span>
+              </Link>
+            ))}
           </div>
-          {!cards.length && (
+          {!listed.length && show !== 'all' && (
+            <div className="empty-state">
+              <h3>Nothing here</h3>
+              <p>No publications match this view.</p>
+            </div>
+          )}
+          {!cards.length && show === 'all' && (
             <div className="empty-state">
               <h3>No {model.label.toLowerCase()} yet</h3>
               <p>
@@ -519,6 +644,16 @@ export default async function ManagePage({
           )}
         </>
       )}
+      {area === 'publications' &&
+        editing &&
+        (existing || (legacyItem && query.item?.startsWith('legacy-'))) && (
+          <RemovePublication
+            item={existing ? String(existing.id) : query.item!}
+            modified={existing?.modified_gmt || ''}
+            sourceKey={sourceKey}
+            removed={removedItem}
+          />
+        )}
       {editing && existing && (
         <VersionHistory
           area={area}

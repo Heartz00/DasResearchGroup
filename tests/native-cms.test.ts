@@ -465,6 +465,67 @@ test('managed publication edit preserves the complete bibliography and original 
   assert.equal(replacement?.html, paper.html);
 });
 
+test('removed publications leave the site without the original citation reappearing', () => {
+  const data = source(snapshot.pages);
+  const paper = normalizeSite(data).publications[0];
+  data.categories = [{ id: 2, slug: 'publications', name: 'Publications' }];
+  const post = (id: number, html: string) => ({
+    ...record(id, `paper-${id}`, html),
+    categories: [2],
+    tags: [],
+    date: '2026-10-12T00:00:00Z',
+  });
+  data.posts = [
+    post(
+      704,
+      updateContentFields(
+        'publications',
+        `<h2>Original Citation</h2>${paper.html}`,
+        {},
+        {
+          'Managed Publication': 'Yes',
+          'Legacy Source': publicationKey(paper),
+          'Removed From Website': 'Yes',
+        },
+      ),
+    ),
+    post(
+      705,
+      updateContentFields(
+        'publications',
+        '',
+        { Year: '2026', Status: 'Under review', Journal: 'Test Journal' },
+        { 'Managed Publication': 'Yes' },
+      ),
+    ),
+  ];
+  let site = normalizeSite(data);
+  assert.equal(site.publications.length, 33);
+  assert.ok(
+    site.publications.every((p) => p.id !== paper.id && p.id !== '704'),
+  );
+  assert.equal(
+    site.publications.find((p) => p.id === '705')?.status,
+    'Under review',
+  );
+  data.posts[0].html = updateContentFields(
+    'publications',
+    data.posts[0].html,
+    {},
+    { 'Removed From Website': 'No' },
+  );
+  data.posts[1].html = updateContentFields(
+    'publications',
+    data.posts[1].html,
+    {},
+    { 'Removed From Website': 'Yes' },
+  );
+  site = normalizeSite(data);
+  assert.equal(site.publications.length, 33);
+  assert.ok(site.publications.some((p) => p.id === '704'));
+  assert.ok(site.publications.every((p) => p.id !== '705'));
+});
+
 test('new structured drafts/records do not implicitly replace the legacy roster or bibliography', () => {
   const data = source([
     ...snapshot.pages,
