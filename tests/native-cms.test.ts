@@ -26,6 +26,7 @@ import {
   profileKey,
   publicationKey,
 } from '../src/lib/admin/content-values';
+import { contentKey } from '../src/lib/wordpress/content-keys';
 const record = (
   id: number,
   slug: string,
@@ -524,6 +525,23 @@ test('removed publications leave the site without the original citation reappear
   assert.equal(site.publications.length, 33);
   assert.ok(site.publications.some((p) => p.id === '704'));
   assert.ok(site.publications.every((p) => p.id !== '705'));
+});
+
+test('a stored legacy key still matches after WordPress turns its quotes into primes', () => {
+  const paper = {
+    title: '“Reversible Site-Selective Editing”',
+    html: '<p>A. Das*, “Reversible Site-Selective Editing”, <strong>2026</strong>, <em>Under review. https://chemrxiv.org/doi/full/10.26434/chemrxiv.15008276/v1</em></p>',
+  };
+  const stored = publicationKey(paper);
+  // The public REST API serves the key through wptexturize: quotes become
+  // curly, and the closing quote after "v1" becomes a double prime.
+  const published = stored
+    .replace(/(\d)"/g, '$1″')
+    .replace(/"(?=[^,\]])/g, '“')
+    .replace(/"/g, '”');
+  assert.notEqual(published, stored);
+  assert.match(published, /v1″\]$/);
+  assert.equal(contentKey(published), stored);
 });
 
 test('new structured drafts/records do not implicitly replace the legacy roster or bibliography', () => {
