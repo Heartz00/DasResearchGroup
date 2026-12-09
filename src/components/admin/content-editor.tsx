@@ -1,5 +1,5 @@
 'use client';
-import { useActionState, useState } from 'react';
+import { startTransition, useActionState, useState } from 'react';
 import Image from 'next/image';
 import {
   saveContent,
@@ -8,6 +8,14 @@ import {
   restoreRemovedContent,
 } from '@/app/admin/manage/actions';
 import { hasPhoto, type ContentField } from '@/lib/admin/content-model';
+import {
+  findDuplicates,
+  isInProgress,
+  staleStatus,
+  yearError,
+  yearWarnings,
+  type PublicationPeer,
+} from '@/lib/admin/publication-checks';
 export default function ContentEditor({
   area,
   item,
@@ -23,6 +31,7 @@ export default function ContentEditor({
   status,
   sourceMissing = false,
   sourceKey = '',
+  peers = [],
 }: {
   area: string;
   item: string;
@@ -38,6 +47,7 @@ export default function ContentEditor({
   status: string;
   sourceMissing?: boolean;
   sourceKey?: string;
+  peers?: PublicationPeer[];
 }) {
   const [state, action, pending] = useActionState(saveContent, {});
   const [values, setValues] = useState(initial);
@@ -47,6 +57,23 @@ export default function ContentEditor({
   const set = (label: string, value: string) =>
     setValues({ ...values, [label]: value });
   const [justPublished, setJustPublished] = useState(false);
+  const [visibility, setVisibility] = useState(
+    ['draft', 'pending', 'publish'].includes(status) ? status : 'draft',
+  );
+  const [differentPaper, setDifferentPaper] = useState(false);
+  const [yearConfirmed, setYearConfirmed] = useState(false);
+  const draft = {
+    title: name,
+    year: values.Year || '',
+    doi: values.DOI || '',
+    link: values.Link || '',
+    status: values.Status || '',
+  };
+  const checking = area === 'publications';
+  const duplicates = checking ? findDuplicates(draft, peers) : [];
+  const badYear = checking ? yearError(draft.year) : '';
+  const yearIssues = checking ? yearWarnings(draft) : [];
+  const reminder = checking ? staleStatus(draft) : '';
   const paperStatus = area === 'publications' ? values.Status || '' : '';
   const inProgress = ['Submitted', 'Under review', 'Accepted'].includes(
     paperStatus,
@@ -70,7 +97,16 @@ export default function ContentEditor({
     setJustPublished(true);
   };
   return (
-    <form action={action} className="content-editor">
+    <form
+      className="content-editor"
+      // Submitting through a handler keeps every typed value and choice when a
+      // save is rejected; a form action would reset the uncontrolled fields.
+      onSubmit={(event) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        startTransition(() => action(data));
+      }}
+    >
       <input type="hidden" name="area" value={area} />
       <input type="hidden" name="item" value={item} />
       <input type="hidden" name="modified" value={modified} />
@@ -85,8 +121,9 @@ export default function ContentEditor({
           <section className="editor-card status-callout" role="note">
             <h3>This paper is listed as “{paperStatus}”.</h3>
             <p>
-              Has it been published? Update this entry instead of adding a new
-              one, so the citation is not listed twice.
+              {reminder ? `${reminder} ` : 'Has it been published? '}
+              Update this entry instead of adding a new one, so the citation is
+              not listed twice.
             </p>
             <button
               type="button"
@@ -95,6 +132,82 @@ export default function ContentEditor({
             >
               Mark as published
             </button>
+          </section>
+        )}
+        {duplicates.length > 0 && (
+          <section
+            className="editor-card status-callout check-warning"
+            role="alert"
+          >
+            <h3>
+              {duplicates.some((d) => d.reason === 'doi')
+                ? 'This paper is already listed.'
+                : 'This may be a paper that is already listed.'}
+            </h3>
+            <ul className="duplicate-list">
+              {duplicates.map((d) => (
+                <li key={d.id}>
+                  <strong>{d.title}</strong>
+                  <span>
+                    {[
+                      d.year || 'Year not entered',
+                      d.status || 'Status not set',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                    {' · '}
+                    {d.reason === 'doi' ? 'same DOI' : 'similar title'}
+                  </span>
+                  <a
+                    href={`/admin/manage/publications?item=${d.id}`}
+                    target="_blank"
+                    rel="noopener"
+                  >
+                    Open this entry in a new tab
+                  </a>
+                </li>
+              ))}
+            </ul>
+            <p>
+              {draft.status === 'Published' &&
+              duplicates.some((d) => isInProgress(d.status))
+                ? 'If this is the published version of a paper listed as in progress, update that entry instead: open it and choose “Mark as published”. If you keep this one, remove the earlier entry afterwards so the paper is not listed twice.'
+                : 'Update the existing entry instead of adding another, so the paper is not listed twice.'}
+            </p>
+            <label className="editor-check">
+              <input
+                type="checkbox"
+                name="confirmDuplicate"
+                checked={differentPaper}
+                onChange={(event) => setDifferentPaper(event.target.checked)}
+              />
+              This is a different paper
+            </label>
+          </section>
+        )}
+        {(badYear || yearIssues.length > 0) && (
+          <section
+            className="editor-card status-callout check-warning"
+            role="alert"
+          >
+            <h3>Check the year.</h3>
+            <ul>
+              {badYear && <li>{badYear}</li>}
+              {yearIssues.map((issue) => (
+                <li key={issue}>{issue}</li>
+              ))}
+            </ul>
+            {!badYear && (
+              <label className="editor-check">
+                <input
+                  type="checkbox"
+                  name="confirmYear"
+                  checked={yearConfirmed}
+                  onChange={(event) => setYearConfirmed(event.target.checked)}
+                />
+                The year is correct
+              </label>
+            )}
           </section>
         )}
         {(justPublished || missingCitation.length > 0) && (
@@ -297,11 +410,8 @@ export default function ContentEditor({
             <select
               name="status"
               aria-label="Visibility"
-              defaultValue={
-                ['draft', 'pending', 'publish'].includes(status)
-                  ? status
-                  : 'draft'
-              }
+              value={visibility}
+              onChange={(event) => setVisibility(event.target.value)}
             >
               <option value="draft">Draft — only visible to editors</option>
               <option value="pending">Send for review</option>
@@ -348,6 +458,17 @@ export default function ContentEditor({
           >
             {pending ? 'Saving…' : 'Save changes'}
           </button>
+          {((duplicates.length > 0 && !differentPaper) ||
+            badYear ||
+            (yearIssues.length > 0 && !yearConfirmed)) && (
+            <p className="admin-field-help">
+              Review the{' '}
+              {duplicates.length > 0 && !differentPaper
+                ? 'possible duplicate'
+                : 'year'}{' '}
+              warning above before saving.
+            </p>
+          )}
           {status === 'future' && (
             <p role="alert">
               This item is scheduled. Its publication schedule needs review

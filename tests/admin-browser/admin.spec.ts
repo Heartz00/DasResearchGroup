@@ -800,6 +800,10 @@ test('a paper under review is marked as published, then deleted and restored as 
     .toContain('J. Am. Chem. Soc.');
   expect((await latest()).data.content).toContain('<p>Published</p>');
   expect((await latest()).data.content).toContain('Research Article');
+  // Let the save finish redrawing the page before opening the removal panel.
+  await expect(
+    page.getByRole('button', { name: 'Save changes', exact: true }),
+  ).toBeEnabled();
   await expect(page.getByText('Add the journal.')).toHaveCount(0);
   let state;
 
@@ -833,4 +837,64 @@ test('a paper under review is marked as published, then deleted and restored as 
     path: 'posts/700',
     data: { status: 'draft' },
   });
+});
+
+test('a likely duplicate or a doubtful year is flagged and needs confirming before saving', async ({
+  page,
+  request,
+}) => {
+  await request.get('http://127.0.0.1:3019/__test/native');
+  await signIn(page);
+  await page.goto('/admin/manage/publications?item=new');
+  const writes = async () =>
+    (await (await request.get('http://127.0.0.1:3019/__test/state')).json())
+      .writes.length;
+  const before = await writes();
+  await page
+    .getByLabel('Publication title', { exact: true })
+    .fill('Existing Science');
+  await expect(
+    page.getByText('This may be a paper that is already listed.'),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('link', { name: 'Open this entry in a new tab' }),
+  ).toHaveAttribute('href', /\/admin\/manage\/publications\?item=legacy-/);
+  await page.getByLabel('Year', { exact: true }).fill('2013');
+  await page.getByLabel('DOI', { exact: true }).fill('10.1021/acsnano.6c11276');
+  await page
+    .getByLabel('Publication status', { exact: true })
+    .selectOption('Published');
+  await expect(
+    page.getByText('The DOI was issued in 2026, but the year says 2013.', {
+      exact: false,
+    }),
+  ).toBeVisible();
+  await page.getByLabel('Visibility').selectOption('publish');
+
+  const save = page.getByRole('button', { name: 'Save changes', exact: true });
+  await save.click();
+  await expect(page.locator('.admin-error')).toContainText(
+    'This looks like “Existing science”',
+  );
+  await page.getByLabel('This is a different paper').check();
+  await save.click();
+  await expect(page.locator('.admin-error')).toContainText(
+    'tick “The year is correct”',
+  );
+  expect(await writes()).toBe(before);
+  // Typed details and the chosen visibility survive the rejected saves.
+  await expect(page.getByLabel('Year', { exact: true })).toHaveValue('2013');
+  await expect(page.getByLabel('Visibility')).toHaveValue('publish');
+
+  await page.getByLabel('Year', { exact: true }).fill('2026');
+  await expect(page.getByText('Check the year.')).toHaveCount(0);
+  await save.click();
+  await expect(page.locator('main').getByRole('status').first()).toContainText(
+    'Changes saved',
+  );
+  const state = await (
+    await request.get('http://127.0.0.1:3019/__test/state')
+  ).json();
+  expect(state.writes.at(-1).data.content).toContain('<p>2026</p>');
+  expect(state.writes.at(-1).data.status).toBe('publish');
 });

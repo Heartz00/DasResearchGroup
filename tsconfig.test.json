@@ -18,6 +18,7 @@
     "src/lib/admin/records.ts",
     "src/lib/admin/login-limit.ts",
     "tests/adapters.test.ts",
+    "tests/publication-checks.test.ts",
     "src/lib/wordpress/adapters.ts",
     "src/lib/content/types.ts"
   ],

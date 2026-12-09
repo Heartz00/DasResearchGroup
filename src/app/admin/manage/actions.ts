@@ -2,7 +2,12 @@
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { requireAdmin, sameOrigin } from '@/lib/admin/auth';
-import { managedData } from '@/lib/admin/content-data';
+import { managedData, publicationPeers } from '@/lib/admin/content-data';
+import {
+  findDuplicates,
+  yearError,
+  yearWarnings,
+} from '@/lib/admin/publication-checks';
 import { contentModel, hasPhoto } from '@/lib/admin/content-model';
 import {
   contentValues,
@@ -192,6 +197,31 @@ export async function saveContent(
       throw new Error(
         'Your account can submit a draft for review, but cannot publish it.',
       );
+    if (area === 'publications') {
+      const badYear = yearError(values.Year || '');
+      if (badYear) throw new Error(badYear);
+      const draft = {
+        title,
+        year: values.Year || '',
+        doi: values.DOI || '',
+        link: values.Link || '',
+        status: values.Status || '',
+      };
+      const self = new Set([item, String(existing?.id ?? '')]);
+      const [match] = findDuplicates(
+        draft,
+        publicationPeers(data).filter((p) => !self.has(p.id)),
+      );
+      if (match && form.get('confirmDuplicate') !== 'on')
+        throw new Error(
+          `This looks like “${match.title}”, which is already listed. Open that entry to update it, or tick “This is a different paper” and save again.`,
+        );
+      const [yearIssue] = yearWarnings(draft);
+      if (yearIssue && form.get('confirmYear') !== 'on')
+        throw new Error(
+          `${yearIssue} If the year is right, tick “The year is correct” and save again.`,
+        );
+    }
     const chosenPhoto = hasPhoto(area)
       ? recordId(String(form.get('photo') || originalPhoto), true)
       : originalPhoto;

@@ -3,7 +3,7 @@ import Form from 'next/form';
 import Image from 'next/image';
 import { notFound } from 'next/navigation';
 import { requireAdmin } from '@/lib/admin/auth';
-import { managedData } from '@/lib/admin/content-data';
+import { managedData, publicationPeers } from '@/lib/admin/content-data';
 import { contentKey, photoKey } from '@/lib/wordpress/content-keys';
 import { contentDefaults } from '@/lib/admin/content-defaults';
 import { contentModel } from '@/lib/admin/content-model';
@@ -549,6 +549,14 @@ export default async function ManagePage({
           }
           sourceMissing={!!model.single && !record}
           sourceKey={sourceKey}
+          peers={
+            area === 'publications'
+              ? publicationPeers(data).filter(
+                  (p) =>
+                    p.id !== query.item && p.id !== String(existing?.id ?? ''),
+                )
+              : undefined
+          }
         />
       ) : (
         <>

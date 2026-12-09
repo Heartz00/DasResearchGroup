@@ -6,7 +6,9 @@ import { contentModel } from './content-model';
 import { type WPRecord, rawTitle } from './records';
 import { normalizeSite } from '../content/normalize';
 import { fieldBoolean } from '../wordpress/fields';
-import { sections } from '../wordpress/adapters';
+import { sections, text } from '../wordpress/adapters';
+import { contentKey, publicationKey } from '../wordpress/content-keys';
+import { extractDoi, type PublicationPeer } from './publication-checks';
 import type { Taxonomy, Media } from '../content/types';
 export async function allRecords(
   kind: string,
@@ -173,4 +175,52 @@ export async function warmAdminData(
   await Promise.allSettled(
     kinds.map((kind) => allRecords(kind, session, capabilities)),
   );
+}
+
+/**
+ * Every publication the admin lists, for the duplicate check: saved entries
+ * (drafts included, removed ones left out) and original bibliography entries
+ * that have not been taken over by a saved entry.
+ */
+export function publicationPeers(
+  data: Awaited<ReturnType<typeof loadManagedData>>,
+): PublicationPeer[] {
+  const saved = data.records.filter(
+    (r) =>
+      !fieldBoolean(sections(r.content?.raw || '')['removed from website']),
+  );
+  const takenOver = new Set(
+    data.records.map((r) =>
+      contentKey(sections(r.content?.raw || '')['legacy source'] ?? ''),
+    ),
+  );
+  return [
+    ...saved.map((record) => {
+      const s = sections(record.content?.raw || '');
+      return {
+        id: String(record.id),
+        title: rawTitle(record),
+        year: text(s.year ?? ''),
+        doi:
+          extractDoi(text(s.doi ?? '')) ||
+          extractDoi(text(s.link ?? '')) ||
+          extractDoi(text(s['original citation'] ?? '')),
+        status: text(s.status ?? ''),
+      };
+    }),
+    ...data.site.publications
+      .filter(
+        (p) => p.id.startsWith('legacy-') && !takenOver.has(publicationKey(p)),
+      )
+      .map((p) => ({
+        id: p.id,
+        title: p.title,
+        year: p.year ? String(p.year) : '',
+        doi:
+          extractDoi(p.doi || '') ||
+          extractDoi(p.link || '') ||
+          extractDoi(text(p.html)),
+        status: p.status,
+      })),
+  ];
 }
