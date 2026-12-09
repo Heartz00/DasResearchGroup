@@ -466,6 +466,53 @@ test('managed publication edit preserves the complete bibliography and original 
   assert.equal(replacement?.html, paper.html);
 });
 
+test('within each year, published papers come before those still in progress', () => {
+  const data = source(snapshot.pages);
+  data.categories = [{ id: 2, slug: 'publications', name: 'Publications' }];
+  const post = (id: number, year: string, status: string) => ({
+    ...record(
+      id,
+      `paper-${id}`,
+      updateContentFields(
+        'publications',
+        '',
+        { Year: year, Status: status, Journal: 'Test Journal' },
+        { 'Managed Publication': 'Yes' },
+      ),
+    ),
+    title: `Paper ${id}`,
+    categories: [2],
+    tags: [],
+    date: '2026-10-12T00:00:00Z',
+  });
+  // The newest additions are the in-progress ones, which used to put them first.
+  data.posts = [
+    post(801, '2030', 'Published'),
+    post(802, '2030', ''),
+    post(803, '2030', 'Submitted'),
+    post(804, '2030', 'Accepted'),
+    post(805, '2030', 'Under review'),
+    post(806, '2029', 'Under review'),
+  ];
+  const pubs = normalizeSite(data).publications;
+  assert.deepEqual(
+    pubs.filter((p) => p.year === 2030).map((p) => p.id),
+    ['802', '801', '804', '805', '803'],
+  );
+  assert.equal(
+    pubs.findIndex((p) => p.id === '806'),
+    5,
+  );
+  const rank = (s: string) =>
+    ['accepted', 'under review', 'submitted'].indexOf(s.toLowerCase()) + 1;
+  for (let i = 1; i < pubs.length; i++) {
+    const [a, b] = [pubs[i - 1], pubs[i]];
+    assert.ok((a.year ?? 0) >= (b.year ?? 0), 'years descend');
+    if (a.year === b.year)
+      assert.ok(rank(a.status) <= rank(b.status), `${a.id} before ${b.id}`);
+  }
+});
+
 test('removed publications leave the site without the original citation reappearing', () => {
   const data = source(snapshot.pages);
   const paper = normalizeSite(data).publications[0];

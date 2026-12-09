@@ -394,9 +394,10 @@ test('gallery search, layouts, thumbnails and mobile swipe work together', async
     'hidden',
   );
   await dialog.getByRole('button', { name: 'Close' }).click();
-  expect(await page.evaluate(() => document.body.style.overflow)).not.toBe(
-    'hidden',
-  );
+  // Scrolling is restored once the viewer has finished closing.
+  await expect
+    .poll(() => page.evaluate(() => document.body.style.overflow))
+    .not.toBe('hidden');
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,

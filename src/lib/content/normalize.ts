@@ -314,6 +314,16 @@ export function normalizeSite(source: SiteContent) {
   pubs = pubs.filter(
     (p) => !removedIds.has(p.id) && !removedKeys.has(publicationKey(p)),
   );
+  // Newest year first; within a year, published work comes before papers
+  // still in progress (accepted, then under review, then submitted). The
+  // sort is stable, so the existing order is kept within each group.
+  const progress = ['accepted', 'under review', 'submitted'];
+  const stage = (status: string) =>
+    progress.indexOf(status.trim().toLowerCase()) + 1;
+  pubs.sort(
+    (a, b) =>
+      (b.year ?? 0) - (a.year ?? 0) || stage(a.status) - stage(b.status),
+  );
   const legacyUpdates = legacyNews(page('group-news'));
   const mergedUpdates = legacyUpdates.map(
     (update) =>
