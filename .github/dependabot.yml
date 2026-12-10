@@ -7,6 +7,18 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # Major versions of these are upgraded by hand, when chosen:
+    # - @types/node follows the Node version the site runs on (24, set in
+    #   package.json "engines" and used by Vercel).
+    # - TypeScript and ESLint majors can break the build or the Next.js lint
+    #   rules; TypeScript 7 already did.
+    ignore:
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
+      - dependency-name: eslint
+        update-types: ['version-update:semver-major']
     groups:
       minor-and-patch:
         update-types: [minor, patch]
