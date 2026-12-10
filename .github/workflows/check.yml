@@ -1,0 +1,37 @@
+# Installs and builds every push and pull request on Linux, as Vercel does,
+# so a broken lockfile, type error or failing test shows up on GitHub
+# instead of as a failed deploy.
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      # The same install command Vercel runs (vercel.json).
+      - run: npm ci
+      - name: Security audit (high and critical)
+        run: npm audit --audit-level=high
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      - name: Unit tests
+        run: npm test
+      - run: npm run build
