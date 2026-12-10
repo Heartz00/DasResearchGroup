@@ -198,6 +198,18 @@ export async function saveContent(
         'Your account can submit a draft for review, but cannot publish it.',
       );
     if (area === 'publications') {
+      if (!values.Status)
+        throw new Error(
+          'Choose the publication status, for example Published or Under review.',
+        );
+      // A type never disappears by accident: clearing it needs a new choice.
+      const previousType = text(
+        sections(existing?.content?.raw || '')['publication type'] ?? '',
+      );
+      if (previousType && !values['Publication Type'])
+        throw new Error(
+          `Choose the publication type. It was “${previousType}”, and saving now would remove it from the website.`,
+        );
       const badYear = yearError(values.Year || '');
       if (badYear) throw new Error(badYear);
       const draft = {

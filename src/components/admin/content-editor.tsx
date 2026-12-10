@@ -286,6 +286,12 @@ export default function ContentEditor({
                   name={field.label}
                   value={values[field.label] || ''}
                   onChange={(event) => set(field.label, event.target.value)}
+                  required={
+                    area === 'publications' &&
+                    (field.label === 'Status' ||
+                      (field.label === 'Publication Type' &&
+                        !!initial['Publication Type']))
+                  }
                 >
                   <option value="">Choose…</option>
                   {values[field.label] &&

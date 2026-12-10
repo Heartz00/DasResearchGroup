@@ -885,6 +885,9 @@ test('a likely duplicate or a doubtful year is flagged and needs confirming befo
   // Typed details and the chosen visibility survive the rejected saves.
   await expect(page.getByLabel('Year', { exact: true })).toHaveValue('2013');
   await expect(page.getByLabel('Visibility')).toHaveValue('publish');
+  await expect(
+    page.getByLabel('Publication status', { exact: true }),
+  ).toHaveValue('Published');
 
   await page.getByLabel('Year', { exact: true }).fill('2026');
   await expect(page.getByText('Check the year.')).toHaveCount(0);
@@ -897,4 +900,61 @@ test('a likely duplicate or a doubtful year is flagged and needs confirming befo
   ).json();
   expect(state.writes.at(-1).data.content).toContain('<p>2026</p>');
   expect(state.writes.at(-1).data.status).toBe('publish');
+  // The dropdowns kept their choices through the refused saves.
+  expect(state.writes.at(-1).data.content.replace(/\s+/g, '')).toContain(
+    '<h2>Status</h2><p>Published</p>',
+  );
+});
+
+test('a publication cannot be saved without a status or lose its type by accident', async ({
+  page,
+  request,
+}) => {
+  await request.get('http://127.0.0.1:3019/__test/native');
+  await signIn(page);
+  await page.goto('/admin/manage/publications?item=new');
+  const writes = async () =>
+    (await (await request.get('http://127.0.0.1:3019/__test/state')).json())
+      .writes;
+  const before = (await writes()).length;
+  const save = page.getByRole('button', { name: 'Save changes', exact: true });
+  const status = page.getByLabel('Publication status', { exact: true });
+  const type = page.getByLabel('Publication Type', { exact: true });
+  // Bypasses the browser's own check, to prove the server refuses as well.
+  const skipBrowserCheck = () =>
+    page.evaluate(() =>
+      document
+        .querySelectorAll('.content-editor select')
+        .forEach((el) => el.removeAttribute('required')),
+    );
+
+  await page
+    .getByLabel('Publication title', { exact: true })
+    .fill('A guarded paper');
+  await expect(status).toHaveAttribute('required', '');
+  await save.click();
+  expect((await writes()).length).toBe(before);
+  await skipBrowserCheck();
+  await save.click();
+  await expect(page.locator('.admin-error')).toContainText(
+    'Choose the publication status',
+  );
+  expect((await writes()).length).toBe(before);
+
+  await status.selectOption('Published');
+  await type.selectOption('Review');
+  await save.click();
+  await expect(page.locator('main').getByRole('status').first()).toContainText(
+    'Changes saved',
+  );
+
+  await expect(type).toHaveAttribute('required', '');
+  await type.selectOption('');
+  await skipBrowserCheck();
+  const saved = (await writes()).length;
+  await save.click();
+  await expect(page.locator('.admin-error')).toContainText(
+    'It was “Review”, and saving now would remove it',
+  );
+  expect((await writes()).length).toBe(saved);
 });
